@@ -1,0 +1,5 @@
+{
+  "Fraudulent Return": "Hold refund; require photo evidence; escalate to manual review",
+  "Policy Abuser": "Approve return; flag account for return-limit policy",
+  "Wardrobing": "Approve return at reduced refund if item shows use, else deny"
+}
