@@ -21,31 +21,85 @@ Every decision is logged as a structured audit record: input → features used �
 ## Architecture
 
 ```
-Return request
-      │
-      ▼
-┌─────────────────┐
-│  Stage 1: Gate   │  XGBoost, 26 features, threshold 0.40
-│  (abuse y/n)     │  (2 features removed after leakage audit — see below)
-└────────┬────────┘
-         │ if flagged
-         ▼
-┌─────────────────┐
-│ Stage 2: Router  │  XGBoost multiclass, confirmed-abuse-only training
-│ (which type)     │  Policy Abuser / Fraudulent Return / Wardrobing
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐      ┌──────────────────┐
-│ SHAP explanation │─────▶│  Audit log (JSON) │
-│ (fallback if it   │      │  every decision   │
-│  fails)          │      │  logged either way │
-└─────────────────┘      └──────────────────┘
-         │
-         ▼
-  Recommended action
-  (hold+evidence / flag account / reduced refund)
+                    Return request
+                          │
+              ┌───────────┴───────────┐
+              ▼                       ▼
+      Streamlit demo            FastAPI /score
+      (app/streamlit_app.py)    (app/api.py)
+              │                       │
+              └───────────┬───────────┘
+                           ▼
+              (both call the SAME score_transaction
+               function in src/audit_pipeline.py —
+               one scoring implementation, not two
+               that could silently drift apart)
+                           │
+                           ▼
+                ┌─────────────────┐
+                │  Stage 1: Gate   │  XGBoost, 26 features, threshold 0.40
+                │  (abuse y/n)     │  (2 features removed after leakage audit)
+                └────────┬────────┘
+                         │
+                         ▼
+                ┌─────────────────┐
+                │   Risk Tier      │  Low / Moderate / High / Extreme
+                │  (enrichment)    │  boundaries = cost-sensitivity sweep
+                └────────┬────────┘
+                         │ if flagged (High/Extreme)
+                         ▼
+                ┌─────────────────┐
+                │ Stage 2: Router  │  XGBoost multiclass, confirmed-abuse-only
+                │ (which type)     │  Policy Abuser / Fraudulent Return / Wardrobing
+                └────────┬────────┘
+                         │
+                         ▼
+      ┌─────────────────┐      ┌──────────────────┐
+      │ SHAP explanation │─────▶│  Audit log (JSON) │
+      │ (fallback if it   │      │  every decision   │
+      │  fails)          │      │  logged either way │
+      └─────────────────┘      └──────────────────┘
+                         │
+                         ▼
+                  Recommended action
+              (hold+evidence / flag account /
+               reduced refund / immediate block
+               — Extreme-tier block scoped to
+               Fraudulent Return only, see below)
 ```
+
+## Getting started
+
+```bash
+pip install -r requirements.txt
+
+# Run the automated test suite (7 tests: failure-recovery + API smoke tests)
+pytest tests/ -v
+
+# Launch the interactive demo
+streamlit run app/streamlit_app.py
+
+# Or launch the API (models train once at startup, ~5-10 seconds)
+python -m uvicorn app.api:app --reload
+# then open http://127.0.0.1:8000/docs for interactive Swagger UI
+```
+
+No separate training step is needed — `train_models()` in `src/audit_pipeline.py` trains both Stage 1 and Stage 2 fresh at startup for both the Streamlit app and the API, using `data/processed/train.csv` / `test.csv` (already included in this repo).
+
+**Project structure:**
+- `src/audit_pipeline.py` — the current, production scoring logic (Stage 1 → Risk Tier → Stage 2 → SHAP → audit log)
+- `src/audit_trail_investigation/` — earlier versions of the pipeline kept intentionally, documenting the leakage-audit process (Round 1 pre-fix, Round 2 pre-fix, the single-scenario cost pass before it became the full sensitivity sweep) — not part of the current system, kept as evidence of the investigation
+- `src/*.py` (remaining) — the individual analysis scripts behind each README section: data validation, feature/split prep, cost sensitivity, calibration, baseline comparison, temporal drift, Stage 2 simplicity verification
+- `app/streamlit_app.py`, `app/api.py` — the two live surfaces, both calling the same `score_transaction`
+- `tests/` — pytest suite: failure-recovery tests plus API smoke tests, run automatically on every push via `.github/workflows/ci.yml`
+- `evaluation/` — audit log sample, cost-sensitivity results, Stage 2 label encoder classes, remediation action mapping
+
+## Engineering & testing
+
+Beyond the model itself:
+- **FastAPI endpoint** (`app/api.py`) — a real HTTP surface (`POST /score`, `GET /health`), not just a notebook or demo UI. Calls the identical `score_transaction` function the Streamlit app uses, so there's one scoring implementation behind both surfaces.
+- **Automated test suite** (`tests/`) — 7 pytest tests covering failure recovery (missing numeric/categorical/multiple fields), a regression test guarding the Extreme-tier fix specifically, and API smoke tests including the failure-recovery path through the HTTP layer itself.
+- **CI** (`.github/workflows/ci.yml`) — runs the full test suite on every push, so "it works" means "it works in a clean environment," not just "it worked on one machine."
 
 ## Data
 
