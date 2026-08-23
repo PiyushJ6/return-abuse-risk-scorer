@@ -28,9 +28,9 @@ flowchart TD
     C --> D
     D --> E["Stage 1: Gate<br>XGBoost, 26 features, threshold 0.40<br>(2 features removed after leakage audit)"]
     E --> F["Risk Tier<br>Low / Moderate / High / Extreme<br>boundaries = cost-sensitivity sweep"]
-    F --> G["SHAP explanation<br>(fallback if it fails)"]
+    F --> G["SHAP explanation<br>ALWAYS runs, flagged or not<br>(fallback if it fails)<br>— explanation only, never decides the action"]
+    F -->|"not flagged (Low / Moderate)"| I["Recommended action<br>auto-approve / approve+monitor /<br>hold+evidence / flag account /<br>reduced refund / immediate block"]
     F -->|"flagged (High / Extreme)"| H["Stage 2: Router<br>Policy Abuser / Fraudulent Return / Wardrobing"]
-    G --> I["Recommended action<br>hold+evidence / flag account /<br>reduced refund / immediate block"]
     H --> I
     G --> K["Audit log (JSON)<br>every decision logged either way"]
     H --> K
