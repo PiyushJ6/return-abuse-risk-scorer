@@ -20,53 +20,24 @@ Every decision is logged as a structured audit record: input → features used �
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    A[Return request] --> B["Streamlit demo<br>(app/streamlit_app.py)"]
+    A --> C["FastAPI /score<br>(app/api.py)"]
+    B --> D["score_transaction()<br>src/audit_pipeline.py<br>— one shared implementation"]
+    C --> D
+    D --> E["Stage 1: Gate<br>XGBoost, 26 features, threshold 0.40<br>(2 features removed after leakage audit)"]
+    E --> F["Risk Tier<br>Low / Moderate / High / Extreme<br>boundaries = cost-sensitivity sweep"]
+    F --> G["SHAP explanation<br>(fallback if it fails)"]
+    F -->|"flagged (High / Extreme)"| H["Stage 2: Router<br>Policy Abuser / Fraudulent Return / Wardrobing"]
+    G --> I["Recommended action<br>hold+evidence / flag account /<br>reduced refund / immediate block"]
+    H --> I
+    G --> K["Audit log (JSON)<br>every decision logged either way"]
+    H --> K
+    I --> K
 ```
-                    Return request
-                          │
-              ┌───────────┴───────────┐
-              ▼                       ▼
-      Streamlit demo            FastAPI /score
-      (app/streamlit_app.py)    (app/api.py)
-              │                       │
-              └───────────┬───────────┘
-                           ▼
-              (both call the SAME score_transaction
-               function in src/audit_pipeline.py —
-               one scoring implementation, not two
-               that could silently drift apart)
-                           │
-                           ▼
-                ┌─────────────────┐
-                │  Stage 1: Gate   │  XGBoost, 26 features, threshold 0.40
-                │  (abuse y/n)     │  (2 features removed after leakage audit)
-                └────────┬────────┘
-                         │
-                         ▼
-                ┌─────────────────┐
-                │   Risk Tier      │  Low / Moderate / High / Extreme
-                │  (enrichment)    │  boundaries = cost-sensitivity sweep
-                └────────┬────────┘
-                         │ if flagged (High/Extreme)
-                         ▼
-                ┌─────────────────┐
-                │ Stage 2: Router  │  XGBoost multiclass, confirmed-abuse-only
-                │ (which type)     │  Policy Abuser / Fraudulent Return / Wardrobing
-                └────────┬────────┘
-                         │
-                         ▼
-      ┌─────────────────┐      ┌──────────────────┐
-      │ SHAP explanation │─────▶│  Audit log (JSON) │
-      │ (fallback if it   │      │  every decision   │
-      │  fails)          │      │  logged either way │
-      └─────────────────┘      └──────────────────┘
-                         │
-                         ▼
-                  Recommended action
-              (hold+evidence / flag account /
-               reduced refund / immediate block
-               — Extreme-tier block scoped to
-               Fraudulent Return only, see below)
-```
+
+*Note: the Extreme-tier "immediate block" action is scoped to Fraudulent Return predictions only — see [Risk tiers](#risk-tiers--a-design-bug-caught-by-checking-real-numbers-not-just-logic) below for why.*
 
 ## Getting started
 
