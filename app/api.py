@@ -1,18 +1,13 @@
 """
 api.py
 
-A real HTTP endpoint around the scoring pipeline, not just a notebook/
-Streamlit demo. Models train once at startup (not per-request) and are
-reused for every call, the same pattern as the Streamlit app's
-@st.cache_resource.
+Real HTTP endpoint for the scoring pipeline instead of just the
+Streamlit demo. Models train once at startup, reused per request.
 
-Run from repo root:
+Run:
     pip install fastapi uvicorn
     python -m uvicorn app.api:app --reload
-
-Then open http://127.0.0.1:8000/docs for interactive Swagger UI (FastAPI
-generates this automatically from the Pydantic schema below), or POST to
-http://127.0.0.1:8000/score directly.
+    -> docs at http://127.0.0.1:8000/docs
 """
 
 import sys
@@ -57,12 +52,8 @@ app = FastAPI(
 
 class TransactionInput(BaseModel):
     """
-    All fields are Optional so a field can be omitted to exercise the
-    failure-recovery path (missing-value imputation) through the API
-    itself, the same way the Streamlit sidebar's "simulate missing field"
-    dropdown does. This is deliberate, not an oversight -- a real return
-    request might genuinely be missing a field, and the API should
-    degrade gracefully rather than reject the request.
+    Everything's Optional so a field can be left out to trigger the
+    same failure-recovery path the Streamlit sidebar demo does.
     """
     order_id: Optional[str] = Field(default="api_request", description="Order identifier")
     age: Optional[int] = None

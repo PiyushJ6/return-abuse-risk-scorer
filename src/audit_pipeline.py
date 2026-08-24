@@ -1,26 +1,16 @@
 """
 audit_pipeline.py
 
-Step 7: The decision pipeline that Streamlit (and a real deployment) would
-call per-transaction. Combines:
-  Stage 1 (binary abuse gate, threshold 0.40) ->
-  Risk tier (Low/Moderate/High/Extreme, derived from cost-sensitivity sweep) ->
-  Stage 2 (routing model, only runs if Stage 1 flags) ->
-  SHAP explanation (with fallback if it fails) ->
-  a structured audit record logged to disk
+Scoring pipeline used by both the Streamlit app and the API:
+Stage 1 gate -> risk tier -> Stage 2 routing (if flagged) -> SHAP
+explanation -> audit record.
 
-This is the single place "failure recovery" behavior lives:
-- SHAP explanation fails/times out -> falls back to global feature
-  importances, logged as 'explanation_unavailable', never blocks the
-  actual flag/no-flag decision
-- Missing/null feature values -> imputed with a documented default,
-  logged as 'missing_value_imputed'
-- Everything is logged whether or not a fallback fired, so the audit
-  trail is complete either way
+Failure recovery lives here too - missing values get imputed with
+training stats (logged), SHAP failures fall back to global feature
+importance (logged) instead of crashing.
 """
 
 import json
-import time
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -49,35 +39,20 @@ REMEDIATION_ACTIONS = {
     "Policy Abuser": "Approve return; flag account for return-limit policy",
     "Wardrobing": "Approve return at reduced refund if item shows use, else deny",
 }
-# NOTE: imputation defaults are computed FROM TRAINING DATA (mode for
-# categorical, median for numeric) in train_models() below, not hardcoded.
-# An earlier version used a hardcoded "unknown" placeholder for categoricals,
-# which crashed XGBoost at inference time -- it validates categorical inputs
-# against the exact category set seen during training, and "unknown" was
-# never one of them. Caught by test_failure_recovery.py, fixed here.
+# Imputation defaults (mode/median) are computed from training data in
+# train_models(), not hardcoded. Earlier version used a hardcoded "unknown"
+# for missing categoricals and it crashed XGBoost at inference - it checks
+# categorical inputs against exactly what it saw in training. Caught by
+# test_failure_recovery.py.
 
-# ---------------------------------------------------------------------------
-# Risk tiers
-#
-# These boundaries are NOT arbitrary UI choices -- they're pulled directly
-# from the three-scenario cost-sensitivity sweep already in the README:
-#
-#   FP cost $8   (support-only)  -> optimal threshold 0.10
-#   FP cost $50  (moderate, CHOSEN as production threshold) -> 0.40
-#   FP cost $150 (high)          -> optimal threshold 0.60
-#
-# So each tier boundary answers a real question: "would this transaction
-# still get flagged if we assumed false positives were this expensive?"
-#   Low       < 0.10  : wouldn't flag even under the cheapest FP-cost view
-#   Moderate  0.10-0.40: would flag under the cheap view, not the locked one
-#   High      0.40-0.60: flags at the locked production threshold
-#   Extreme   >= 0.60  : would still flag even under the most conservative
-#                         (most FP-averse) cost assumption
-#
-# STAGE1_THRESHOLD (0.40) remains the sole authority for the binary
-# flagged/approved decision and for whether Stage 2 runs -- tiers are an
-# additive enrichment layer on top of that decision, not a replacement.
-# ---------------------------------------------------------------------------
+# Tier boundaries come from the cost-sensitivity sweep in the README, not
+# picked arbitrarily:
+#   $8/FP  -> threshold 0.10
+#   $50/FP -> threshold 0.40 (production)
+#   $150/FP -> threshold 0.60
+# Low <0.10, Moderate 0.10-0.40, High 0.40-0.60, Extreme >=0.60.
+# STAGE1_THRESHOLD (0.40) still decides flagged/approved and whether
+# Stage 2 runs - tiers are enrichment on top, not a replacement.
 RISK_TIER_BOUNDARIES = [
     (0.10, "Low"),
     (0.40, "Moderate"),
@@ -88,11 +63,10 @@ RISK_TIER_BOUNDARIES = [
 TIER_BASE_ACTIONS = {
     "Low": "Auto-approve",
     "Moderate": "Approve; flag account for monitoring (no action taken yet)",
-    # "High" action comes from Stage 2's predicted abuse type via REMEDIATION_ACTIONS.
-    # "Extreme" action below is ONLY applied when predicted_type == "Fraudulent Return"
-    # (see score_transaction) -- a high-confidence Policy Abuser or Wardrobing case
-    # still gets its normal type-specific action, not this override. Confidence that
-    # something IS abuse and the severity the abuse warrants are different axes.
+    # High's action comes from Stage 2 (REMEDIATION_ACTIONS). Extreme below
+    # only applies when predicted_type == Fraudulent Return - a confident
+    # Policy Abuser/Wardrobing call still gets its normal action, since
+    # confidence it's abuse != how severe that abuse is.
     "Extreme": "Immediate block -- escalate to fraud team; do not release refund pending investigation",
 }
 
