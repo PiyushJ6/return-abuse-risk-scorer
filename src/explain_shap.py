@@ -6,7 +6,7 @@ chosen threshold 0.40) and:
 1. Reports global feature importance (mean |SHAP value|) -- sanity-checks
    against the built-in feature_importances_ we already saw.
 2. Picks one real flagged transaction from the test set and explains it in
-   plain language -- this becomes your README example and demo screenshot.
+   plain language.
 3. Includes a fallback path: if SHAP computation fails or times out for a
    given row (rare, but the kind of thing that should degrade gracefully
    rather than crash), log it and fall back to reporting the raw feature

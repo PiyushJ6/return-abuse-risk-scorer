@@ -26,7 +26,7 @@ flowchart TD
     A --> C["FastAPI /score<br>(app/api.py)"]
     B --> D["score_transaction()<br>src/audit_pipeline.py<br>— one shared implementation"]
     C --> D
-    D --> E["Stage 1: Gate<br>XGBoost, 26 features, threshold 0.40<br>(2 features removed after leakage audit)"]
+    D --> E["Stage 1: Gate<br>XGBoost, 26 features, threshold 0.40<br>(3 features removed after leakage audit)"]
     E --> F["Risk Tier<br>Low / Moderate / High / Extreme<br>boundaries = cost-sensitivity sweep"]
     F --> G["SHAP explanation<br>ALWAYS runs, flagged or not<br>(fallback if it fails)<br>— explanation only, never decides the action"]
     F -->|"not flagged (Low / Moderate)"| I["Recommended action<br>auto-approve / approve+monitor /<br>hold+evidence / flag account /<br>reduced refund / immediate block"]
@@ -54,7 +54,6 @@ Nothing needs pre-training — `train_models()` in `audit_pipeline.py` fits both
 
 Folder layout, briefly:
 - `src/audit_pipeline.py` is the actual production logic
-- `src/audit_trail_investigation/` holds earlier, now-superseded versions of the pipeline (pre-leakage-fix, pre-cost-sensitivity) — kept around because they document how I got to the final version, not because they're used anywhere
 - everything else in `src/` is one analysis script per README section below
 - `app/` has both live surfaces (Streamlit + FastAPI), both hitting the same scoring function
 - `tests/` runs in CI on every push

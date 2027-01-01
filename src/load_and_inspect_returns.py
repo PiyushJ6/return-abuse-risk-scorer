@@ -1,10 +1,7 @@
 """
 load_and_inspect_returns.py
 
-Verification step before committing to the Return & Abuse Risk Scorer
-direction. We only have a two-sentence Kaggle description so far -- this
-script confirms what's actually in the data before we design features
-or claim anything about it in the README.
+Checks the raw returns data before feature design.
 
 Checks:
 1. Full column list and dtypes (is there real raw behavioral signal, or
